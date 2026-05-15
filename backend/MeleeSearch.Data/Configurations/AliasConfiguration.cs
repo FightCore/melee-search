@@ -23,6 +23,12 @@ public class AliasConfiguration : IEntityTypeConfiguration<Alias>
             .HasMaxLength(255)
             .IsRequired();
 
+        builder.Property(x => x.AliasType)
+            .HasColumnName("alias_type")
+            .HasMaxLength(20)
+            .IsRequired()
+            .HasDefaultValue("query");
+
         builder.Property(x => x.CreatedAt)
             .HasColumnName("created_at")
             .IsRequired();

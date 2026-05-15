@@ -1,18 +1,24 @@
-using System.Text.RegularExpressions;
+using System.Text.Json;
 using MeleeSearch.Models.Entities;
 using MeleeSearch.Models.Search;
 using MeleeSearch.Services.Interfaces;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace MeleeSearch.Services.Utilities;
 
 public class SearchScorer
 {
     private readonly IStringMatcher _matcher;
+    private readonly IStringMatcher _jwMatcher;
 
-    public SearchScorer(IStringMatcher matcher)
+    public SearchScorer(
+        IStringMatcher matcher,
+        [FromKeyedServices("jarowinkler")] IStringMatcher jwMatcher)
     {
         _matcher = matcher;
+        _jwMatcher = jwMatcher;
     }
+
     private const int TitleMaxScore = 100;
     private const int TitleMinThreshold = 60;
 
@@ -22,29 +28,6 @@ public class SearchScorer
     private const int DataMaxScore = 15;
     private const int DataMinThreshold = 60;
 
-    /// <summary>
-    /// Calculates relevance score for a data entry based on query matches and search context filters.
-    /// Uses pluggable string matching algorithms to accommodate human input variations.
-    /// Higher scores indicate better matches and appear first in search results.
-    /// </summary>
-    /// <param name="entry">The data entry to score</param>
-    /// <param name="context">The search context containing query and optional filters</param>
-    /// <returns>Tuple containing the calculated score and the entry</returns>
-    /// <remarks>
-    /// Scoring breakdown (max scores):
-    /// - Title matching: 0-100 points (scaled by similarity percentage)
-    /// - Tag matching: 0-40 points per tag (scaled by similarity percentage, accumulates)
-    /// - JSONB data matching: 0-15 points (scaled by similarity percentage)
-    ///
-    /// Minimum thresholds to score:
-    /// - Title: 60% similarity required
-    /// - Tag: 70% similarity required
-    /// - Data: 60% similarity required
-    ///
-    /// Context filters (returns 0 if not matched):
-    /// - Character filter: Only include entries for specified character
-    /// - PreferredDataEntryType filter: Only include entries of specified type
-    /// </remarks>
     public (int score, DataEntry entry) ScoreEntry(DataEntry entry, SearchContext context)
     {
         if (string.IsNullOrWhiteSpace(context.Query))
@@ -58,60 +41,78 @@ public class SearchScorer
             return (0, entry);
         }
 
-        // If a character is present, filter out anything that doesn't have that character
         if (!string.IsNullOrWhiteSpace(context.Character) && entry.Characters.All(character => character.Name != context.Character))
         {
             return (0, entry);
         }
 
-        // Apply preferred data entry type filter from context
         if (!string.IsNullOrWhiteSpace(context.PreferredDataEntryType))
         {
             var entryType = GetEntryType(entry);
-            var normalizedEntryType = NormalizeText(entryType);
-            var normalizedPreferredType = NormalizeText(context.PreferredDataEntryType);
+            var normalizedEntryType = TextNormalizer.Normalize(entryType);
+            var normalizedPreferredType = TextNormalizer.Normalize(context.PreferredDataEntryType);
 
             if (normalizedEntryType != normalizedPreferredType)
             {
                 return (0, entry);
             }
         }
-        
+
         var score = 0;
-        // Score based on query content
-        score += ScoreTitle(entry.Title, context.Query);
+        score += ScoreTitleRepresentations(entry.Title, entry.Data, context.Query);
         score += ScoreTags(entry.Tags, context.Query);
         score += ScoreData(entry.Data, context.Query);
 
         return (score, entry);
     }
 
-    private string GetEntryType(DataEntry entry)
+    private string GetEntryType(DataEntry entry) => entry switch
     {
-        return entry switch
-        {
-            FrameData => "frame_data",
-            CharacterAttribute => "character_attribute",
-            _ => "unknown"
-        };
-    }
+        FrameData => "frame_data",
+        CharacterAttribute => "character_attribute",
+        _ => "unknown"
+    };
 
-    private int ScoreTitle(string title, string query)
+    private int ScoreTitleRepresentations(string title, string data, string query)
     {
         if (string.IsNullOrWhiteSpace(title))
-        {
             return 0;
+
+        var normalizedTitle = TextNormalizer.Normalize(title);
+        var compactQuery = TextNormalizer.NormalizeCompact(query);
+
+        // 1. FuzzySharp on normalized title vs query (original behaviour)
+        var bestScore = _matcher.CalculateMatchScore(normalizedTitle, query);
+
+        // 2. Jaro-Winkler on NormalizedMoveName vs compact query
+        var normalizedMoveName = ExtractNormalizedMoveName(data);
+        if (!string.IsNullOrWhiteSpace(normalizedMoveName))
+        {
+            var jwScore = _jwMatcher.CalculateMatchScore(normalizedMoveName, compactQuery);
+            if (jwScore > bestScore) bestScore = jwScore;
         }
 
-        var normalizedTitle = NormalizeText(title);
-        var matchScore = _matcher.CalculateMatchScore(normalizedTitle, query);
-
-        if (matchScore < TitleMinThreshold)
+        // 3. Jaro-Winkler on each individual word of the title vs query
+        var words = normalizedTitle.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        foreach (var word in words)
         {
-            return 0;
+            var wordScore = _jwMatcher.CalculateMatchScore(word, compactQuery);
+            if (wordScore > bestScore) bestScore = wordScore;
         }
 
-        return (int)Math.Round(TitleMaxScore * (matchScore / 100.0));
+        // 4. Jaro-Winkler on cumulative-concatenated title words vs compact query
+        var cumulative = string.Empty;
+        foreach (var word in words)
+        {
+            cumulative += word;
+            var cumulativeScore = _jwMatcher.CalculateMatchScore(cumulative, compactQuery);
+            if (cumulativeScore > bestScore) bestScore = cumulativeScore;
+        }
+
+        if (bestScore < TitleMinThreshold)
+            return 0;
+
+        return (int)Math.Round(TitleMaxScore * (bestScore / 100.0));
     }
 
     private int ScoreTags(ICollection<Tag> tags, string query)
@@ -121,17 +122,13 @@ public class SearchScorer
         foreach (var tag in tags)
         {
             if (string.IsNullOrWhiteSpace(tag.Name))
-            {
                 continue;
-            }
 
-            var normalizedTag = NormalizeText(tag.Name);
+            var normalizedTag = TextNormalizer.Normalize(tag.Name);
             var matchScore = _matcher.CalculateMatchScore(normalizedTag, query);
 
             if (matchScore >= TagMinThreshold)
-            {
                 totalScore += (int)Math.Round(TagMaxScore * (matchScore / 100.0));
-            }
         }
 
         return totalScore;
@@ -140,23 +137,32 @@ public class SearchScorer
     private int ScoreData(string data, string query)
     {
         if (string.IsNullOrWhiteSpace(data))
-        {
             return 0;
-        }
 
-        var normalizedData = NormalizeText(data);
+        var normalizedData = TextNormalizer.Normalize(data);
         var matchScore = _matcher.CalculateMatchScore(normalizedData, query);
 
         if (matchScore < DataMinThreshold)
-        {
             return 0;
-        }
 
         return (int)Math.Round(DataMaxScore * (matchScore / 100.0));
     }
-    
-    private static string NormalizeText(string text)
+
+    private static string? ExtractNormalizedMoveName(string? jsonData)
     {
-        return TextNormalizer.Normalize(text);
+        if (string.IsNullOrWhiteSpace(jsonData)) return null;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(jsonData);
+            if (doc.RootElement.TryGetProperty("NormalizedMoveName", out var prop))
+                return prop.GetString();
+        }
+        catch (JsonException)
+        {
+            // Not valid JSON or field missing
+        }
+
+        return null;
     }
 }

@@ -24,6 +24,8 @@ public static partial class TextNormalizer
             return normalized.Trim();
     }
 
+    public static string NormalizeCompact(string text) => Normalize(text).Replace(" ", "");
+
     [GeneratedRegex(@"\s+")]
     private static partial Regex DetectMultipleSpacesRegex();
     [GeneratedRegex(@"[^\w\s]")]

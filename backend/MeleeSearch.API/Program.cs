@@ -30,10 +30,16 @@ builder.Services.AddDistributedMemoryCache();
 builder.Services.AddSingleton<ICacheService, CacheService>();
 
 builder.Services.AddScoped<ISearchRepository, SearchRepository>();
-builder.Services.AddScoped<IQueryPreprocessor, NormalizationPreprocessor>();
-builder.Services.AddScoped<IQueryPreprocessor, CharacterMatcherPreprocessor>();
-builder.Services.AddScoped<IQueryPreprocessor, AliasPreprocessor>();
 
+// Query preprocessors added based on priority.
+builder.Services.AddScoped<IQueryPreprocessor, NormalizationPreprocessor>();
+builder.Services.AddScoped<IQueryPreprocessor, CharacterExtractorPreprocessor>(); 
+builder.Services.AddScoped<IQueryPreprocessor, MoveAliasPreprocessor>();
+builder.Services.AddScoped<IQueryPreprocessor, AliasPreprocessor>();
+builder.Services.AddScoped<IQueryPreprocessor, SpecialQueryPreprocessor>();
+
+builder.Services.AddKeyedSingleton<IStringMatcher, FuzzySharpMatcher>("fuzzysharp");
+builder.Services.AddKeyedSingleton<IStringMatcher, JaroWinklerMatcher>("jarowinkler");
 builder.Services.AddSingleton<IStringMatcher, FuzzySharpMatcher>();
 builder.Services.AddScoped<SearchScorer>();
 builder.Services.AddScoped<ISearchService, SearchService>();

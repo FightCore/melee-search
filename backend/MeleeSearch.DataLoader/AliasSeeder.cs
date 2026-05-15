@@ -8,80 +8,80 @@ public static class AliasSeeder
 {
     public static async Task SeedAliasesAsync(MeleeSearchDbContext context)
     {
-        var commonAliases = new Dictionary<string, string>
+        // (term, replacement, aliasType)
+        var commonAliases = new (string Term, string Replacement, string AliasType)[]
         {
-            // Character aliases
-            { "falcon", "captain falcon" },
-            { "c. falcon", "captain falcon" },
-            { "cf", "captain falcon" },
-            { "puff", "jigglypuff" },
-            { "jiggs", "jigglypuff" },
-            { "purin", "jigglypuff" },
-            { "doc", "dr. mario" },
-            { "dr mario", "dr. mario" },
-            { "ics", "ice climbers" },
-            { "icies", "ice climbers" },
-            { "gnw", "mr. game & watch" },
-            { "g&w", "mr. game & watch" },
-            { "game and watch", "mr. game & watch" },
-            { "mr game and watch", "mr. game & watch" },
-            { "ylink", "young link" },
-            { "yl", "young link" },
-            { "dk", "donkey kong" },
+            // --- Character aliases ---
+            ("koopa", "bowser", "character"),
+            ("falcon", "captainfalcon", "character"),
+            ("cptfalcon", "captainfalcon", "character"),
+            ("cf", "captainfalcon", "character"),
+            ("cp", "captainfalcon", "character"),
+            ("cpt", "captainfalcon", "character"),
+            ("c.falcon", "captainfalcon", "character"),
+            ("puff", "jigglypuff", "character"),
+            ("jiggs", "jigglypuff", "character"),
+            ("purin", "jigglypuff", "character"),
+            ("rondoudou", "jigglypuff", "character"),
+            ("pummeluff", "jigglypuff", "character"),
+            ("doc", "drmario", "character"),
+            ("drmario", "drmario", "character"),
+            ("doctormario", "drmario", "character"),
+            ("ics", "iceclimbers", "character"),
+            ("icies", "iceclimbers", "character"),
+            ("ic", "iceclimbers", "character"),
+            ("gnw", "mrgame&watch", "character"),
+            ("g&w", "mrgame&watch", "character"),
+            ("gameandwatch", "mrgame&watch", "character"),
+            ("mrgameandwatch", "mrgame&watch", "character"),
+            ("game&watch", "mrgame&watch", "character"),
+            ("gw", "mrgame&watch", "character"),
+            ("ylink", "younglink", "character"),
+            ("yl", "younglink", "character"),
+            ("dk", "donkeykong", "character"),
+            ("ganon", "ganondorf", "character"),
+            ("dorf", "ganondorf", "character"),
+            ("pika", "pikachu", "character"),
+            ("princesspeach", "peach", "character"),
+            ("princesszelda", "zelda", "character"),
+            ("shiek", "sheik", "character"),
 
-            // Move type aliases
-            { "cc", "crouch cancel" },
-            { "wd", "wavedash" },
-            { "wl", "waveland" },
-            { "sh", "short hop" },
-            { "fh", "full hop" },
-            { "shffl", "short hop fast fall l-cancel" },
-            { "l-cancel", "lcancel" },
-            { "di", "directional influence" },
-            { "sdi", "smash directional influence" },
-            { "asdi", "automatic smash directional influence" },
-            { "tech", "ukemi" },
-            { "dair", "down air" },
-            { "uair", "up air" },
-            { "fair", "forward air" },
-            { "bair", "back air" },
-            { "nair", "neutral air" },
-            { "utilt", "up tilt" },
-            { "dtilt", "down tilt" },
-            { "ftilt", "forward tilt" },
-            { "usmash", "up smash" },
-            { "dsmash", "down smash" },
-            { "fsmash", "forward smash" },
-            { "grab", "command grab" },
-            { "upb", "up special" },
-            { "up-b", "up special" },
-            { "sideb", "side special" },
-            { "side-b", "side special" },
-            { "downb", "down special" },
-            { "down-b", "down special" },
-            { "neutralb", "neutral special" },
-            { "neutral-b", "neutral special" },
+            // --- Move aliases (rewrite move portion of query to canonical move name) ---
+            ("down air", "dair", "move"),
+            ("up air", "uair", "move"),
+            ("forward air", "fair", "move"),
+            ("back air", "bair", "move"),
+            ("neutral air", "nair", "move"),
+            ("up tilt", "utilt", "move"),
+            ("down tilt", "dtilt", "move"),
+            ("forward tilt", "ftilt", "move"),
+            ("up smash", "usmash", "move"),
+            ("down smash", "dsmash", "move"),
+            ("forward smash", "fsmash", "move"),
+            ("command grab", "grab", "move"),
+            ("up special", "upb", "move"),
+            ("side special", "sideb", "move"),
+            ("down special", "downb", "move"),
+            ("neutral special", "neutralb", "move"),
+            ("shine", "reflector", "move"),
 
-            // Fox-specific moves
-            { "shine", "reflector" },
-            { "waveshine", "wave shine" },
-
-            // Marth-specific moves
-            { "tipper", "tip" },
-
-            // Other common terms
-            { "dd", "dash dance" },
-            { "pp", "perfect pivot" },
-            { "ledgedash", "ledge dash" },
-            { "edgeguard", "edge guard" },
-            { "edgehog", "edge hog" },
-            { "moonwalk", "moon walk" },
+            // --- Query aliases (general text substitutions applied to full query) ---
+            ("waveshine", "wave shine", "query"),
+            ("tipper", "fsmash", "query"),
+            ("dd", "dash dance", "query"),
+            ("pp", "perfect pivot", "query"),
+            ("ledgedash", "ledge dash", "query"),
+            ("edgeguard", "edge guard", "query"),
+            ("edgehog", "edge hog", "query"),
+            ("moonwalk", "moon walk", "query"),
+            ("dr mario", "drmario", "query"),
         };
 
         var now = DateTime.UtcNow;
         var addedCount = 0;
+        var updatedCount = 0;
 
-        foreach (var (term, replacement) in commonAliases)
+        foreach (var (term, replacement, aliasType) in commonAliases)
         {
             var existingAlias = await context.Aliases
                 .FirstOrDefaultAsync(a => a.Term.ToLower() == term.ToLower());
@@ -92,22 +92,30 @@ public static class AliasSeeder
                 {
                     Term = term,
                     Replacement = replacement,
+                    AliasType = aliasType,
                     CreatedAt = now,
                     UpdatedAt = now
                 };
                 context.Aliases.Add(alias);
                 addedCount++;
             }
+            else if (existingAlias.AliasType != aliasType || existingAlias.Replacement != replacement)
+            {
+                existingAlias.Replacement = replacement;
+                existingAlias.AliasType = aliasType;
+                existingAlias.UpdatedAt = now;
+                updatedCount++;
+            }
         }
 
-        if (addedCount > 0)
+        if (addedCount > 0 || updatedCount > 0)
         {
             await context.SaveChangesAsync();
-            Console.WriteLine($"Added {addedCount} new aliases to the database");
+            Console.WriteLine($"Added {addedCount} new aliases, updated {updatedCount} existing aliases");
         }
         else
         {
-            Console.WriteLine("No new aliases to add");
+            Console.WriteLine("No alias changes needed");
         }
     }
 }

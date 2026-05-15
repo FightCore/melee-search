@@ -19,4 +19,14 @@ public class SearchContext
     /// Optional preferred data entry type filter (e.g., "frame_data", "character_attribute").
     /// </summary>
     public string? PreferredDataEntryType { get; set; }
+
+    /// <summary>
+    /// Maximum number of results to return. Defaults to 5, capped at 50.
+    /// </summary>
+    public int Limit { get; set; } = 5;
+
+    /// <summary>
+    /// Set when the user queries for a character's full move list.
+    /// </summary>
+    public bool IsMovesListRequest { get; set; }
 }

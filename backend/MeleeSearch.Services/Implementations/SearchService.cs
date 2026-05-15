@@ -1,3 +1,4 @@
+using System.Text.Json;
 using MeleeSearch.Models.Entities;
 using MeleeSearch.Models.Search;
 using MeleeSearch.Repositories.Caching;
@@ -17,7 +18,6 @@ public class SearchService : ISearchService
     private readonly IEnumerable<IQueryPreprocessor> _queryPreprocessors;
     private readonly SearchScorer _scorer;
     private const string CacheKeyPrefix = "search";
-    private const int MaxItemsPerSearch = 5;
 
     public SearchService(ISearchRepository repository, ICacheService cache, ICardMapperFactory mapperFactory, IEnumerable<IQueryPreprocessor> queryPreprocessors, SearchScorer scorer)
     {
@@ -30,15 +30,12 @@ public class SearchService : ISearchService
 
     public async Task<IEnumerable<SearchCardDto>> SearchAsync(SearchContext context, CancellationToken cancellationToken = default)
     {
-        // Run the preprocessors and replace the context with the new version each time.
         foreach (var processor in _queryPreprocessors.OrderBy(processor => processor.Priority))
         {
             context = await processor.PreprocessQueryAsync(context, cancellationToken);
         }
-        
 
-        // Create cache key that includes all context parameters
-        var cacheKey = BuildCacheKey(context.Query, context.Character, context.PreferredDataEntryType);
+        var cacheKey = BuildCacheKey(context.Query, context.Character, context.PreferredDataEntryType, context.Limit, context.IsMovesListRequest);
 
         var cachedResults = await _cache.GetAsync<List<SearchCardDto>>(cacheKey, cancellationToken);
         if (cachedResults != null)
@@ -48,17 +45,82 @@ public class SearchService : ISearchService
 
         var entries = await _repository.GetAllEntries(cancellationToken);
 
-        var scoredResults = entries
-            .Select(entry => _scorer.ScoreEntry(entry, context))
-            .Where(result => result.score > 0)
-            .OrderByDescending(result => result.score)
-            .Take(MaxItemsPerSearch)
-            .Select(result => MapToCard(result.entry))
-            .ToList();
+        List<SearchCardDto> scoredResults;
+
+        if (context.IsMovesListRequest && !string.IsNullOrWhiteSpace(context.Character))
+        {
+            // Return all moves for the character ordered by title, no scoring
+            scoredResults = entries
+                .Where(e => e.Characters.Any(c => c.Name == context.Character))
+                .OrderBy(e => e.Title)
+                .Take(context.Limit)
+                .Select(MapToCard)
+                .ToList();
+        }
+        else
+        {
+            var scored = entries
+                .Select(entry => _scorer.ScoreEntry(entry, context))
+                .Where(result => result.score > 0)
+                .OrderByDescending(result => result.score)
+                .Take(context.Limit)
+                .ToList();
+
+            scored = ApplyPostSortRules(scored);
+
+            scoredResults = scored
+                .Select(result => MapToCard(result.entry))
+                .ToList();
+        }
 
         await _cache.SetAsync(cacheKey, scoredResults, TimeSpan.FromMinutes(15), cancellationToken);
 
         return scoredResults;
+    }
+
+    private static List<(int score, DataEntry entry)> ApplyPostSortRules(List<(int score, DataEntry entry)> results)
+    {
+        if (results.Count != 2)
+            return results;
+
+        var first = results[0].entry;
+        var second = results[1].entry;
+
+        // Up-B deduplication: if top result is "upb", the second is almost certainly the same move
+        var firstNormalizedName = ExtractNormalizedMoveName(first.Data);
+        if (firstNormalizedName == "upb")
+            return [results[0]];
+
+        // Aerial/special preference: prefer special move over aerial variant when both score equally
+        if (first is FrameData firstFrame && second is FrameData)
+        {
+            var secondNormalizedName = ExtractNormalizedMoveName(second.Data) ?? string.Empty;
+            if (secondNormalizedName.StartsWith("a") && IsSpecialMove(firstNormalizedName))
+                return [results[0]];
+        }
+
+        return results;
+    }
+
+    private static bool IsSpecialMove(string? normalizedName)
+    {
+        if (string.IsNullOrEmpty(normalizedName)) return false;
+        return normalizedName is "neutralb" or "sideb" or "downb" or "upb";
+    }
+
+    private static string? ExtractNormalizedMoveName(string? jsonData)
+    {
+        if (string.IsNullOrWhiteSpace(jsonData)) return null;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(jsonData);
+            if (doc.RootElement.TryGetProperty("NormalizedMoveName", out var prop))
+                return prop.GetString();
+        }
+        catch (JsonException) { }
+
+        return null;
     }
 
     private SearchCardDto MapToCard(DataEntry entry)
@@ -67,19 +129,18 @@ public class SearchService : ISearchService
         return mapper.MapToCard(entry);
     }
 
-    private static string BuildCacheKey(string query, string? character, string? type)
+    private static string BuildCacheKey(string query, string? character, string? type, int limit, bool isMovesListRequest)
     {
-        var key = $"{CacheKeyPrefix}:{query.ToLowerInvariant()}";
+        var key = $"{CacheKeyPrefix}:{query.ToLowerInvariant()}:limit:{limit}";
 
         if (!string.IsNullOrWhiteSpace(character))
-        {
             key += $":char:{character.ToLowerInvariant()}";
-        }
 
         if (!string.IsNullOrWhiteSpace(type))
-        {
             key += $":type:{type.ToLowerInvariant()}";
-        }
+
+        if (isMovesListRequest)
+            key += ":moveslist";
 
         return key;
     }

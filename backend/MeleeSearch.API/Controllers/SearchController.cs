@@ -20,6 +20,7 @@ public class SearchController : ControllerBase
         [FromQuery] string q,
         [FromQuery] string? character = null,
         [FromQuery] string? type = null,
+        [FromQuery] int limit = 5,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(q))
@@ -27,11 +28,17 @@ public class SearchController : ControllerBase
             return BadRequest(new { error = "Query parameter 'q' is required" });
         }
 
+        if (limit < 1 || limit > 50)
+        {
+            return BadRequest(new { error = "Parameter 'limit' must be between 1 and 50" });
+        }
+
         var context = new SearchContext
         {
             Query = q,
             Character = character,
-            PreferredDataEntryType = type
+            PreferredDataEntryType = type,
+            Limit = limit
         };
 
         var results = await _searchService.SearchAsync(context, cancellationToken);
